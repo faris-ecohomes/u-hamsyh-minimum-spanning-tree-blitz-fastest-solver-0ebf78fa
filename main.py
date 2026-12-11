@@ -15,12 +15,22 @@ pass over ``bytes.split()`` instead of line-by-line Python parsing.
 Weights are kept as Python integers throughout, so totals far beyond
 2**63 stay exact.
 
+Two shortcuts matter for speed.  The header alone decides trivial
+cases (one vertex, or fewer edges than a spanning tree needs), so
+those answers skip parsing the edge list entirely.  And the edge sort
+keys on weight only via ``itemgetter``: comparing whole tuples would
+fall through to the endpoints on every weight tie, which is exactly
+the expensive case when many edges share a weight.  When ``m == n-1``
+the graph is already a tree if it is connected at all, so sorting is
+skipped and the answer is the sum of all weights.
+
 The input/output directories default to /input and /output and can be
 overridden with the MST_INPUT_DIR / MST_OUTPUT_DIR environment variables
 (used only for local testing).
 """
 
 import os
+from operator import itemgetter
 
 
 def solve() -> None:
@@ -31,34 +41,44 @@ def solve() -> None:
     with open(os.path.join(in_dir, name), "rb") as fh:
         data = fh.read()
 
-    nums = list(map(int, data.split()))
-    n = nums[0]
+    # The header alone settles trivial cases without parsing any edges.
+    head = data[: data.find(b"\n")].split()
+    n = int(head[0])
+    m = int(head[1])
 
     if n == 1:
         answer = 0
+    elif m < n - 1:
+        answer = -1
     else:
+        nums = list(map(int, data.split()))
         # Edge fields are interleaved u, v, w after the two header
         # numbers; strided slices split them into parallel lists and
-        # zip rebuilds (w, u, v) triples that sort by weight first.
+        # zip rebuilds (w, u, v) triples.
         edges = list(zip(nums[4::3], nums[2::3], nums[3::3]))
-        edges.sort()
+        del nums, data
+        if m > n - 1:
+            # Key on weight only: tuple comparison would compare the
+            # endpoints on every tie, costly when weights repeat.
+            edges.sort(key=itemgetter(0))
 
         parent = list(range(n))
         size = [1] * n
-
-        def find(x: int) -> int:
-            # Path halving: point every node at its grandparent.
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
 
         total = 0
         taken = 0
         need = n - 1
         for w, u, v in edges:
-            ru = find(u)
-            rv = find(v)
+            # Find with path halving, inlined: a helper call per
+            # endpoint measurably slows the scan.
+            ru = u
+            while parent[ru] != ru:
+                parent[ru] = parent[parent[ru]]
+                ru = parent[ru]
+            rv = v
+            while parent[rv] != rv:
+                parent[rv] = parent[parent[rv]]
+                rv = parent[rv]
             if ru == rv:
                 continue
             if size[ru] < size[rv]:
